@@ -1,0 +1,277 @@
+---
+title: "CreditMetrics"
+author: "Wiktor Suchoński-Romaniuk"
+output:
+  html_document:
+    math_method:
+      engine: katex
+    theme: bootstrap
+    df_print: paged
+    css: style.css
+    toc: true
+    toc_float:
+      smooth_scroll: true
+    code_folding: show
+    
+---
+
+<style>
+p {
+  text-align: justify;
+}
+</style>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(message = FALSE)
+knitr::opts_chunk$set(warning = FALSE)
+knitr::opts_chunk$set(fig.align = "center")
+knitr::opts_chunk$set(dpi = 200)
+```
+
+```{r echo=FALSE}
+library(foreign)
+library(dplyr)
+library(knitr)
+```
+
+### Wprowadzenie teoretyczne
+
+Rating to ocena poziomu ryzyka związanego z inwestycjami w papiery dłużne emitenta. Rating nadają agencje ratingowe, które oceniają jakość wystawianych obligacji na podstawie oceny ryzyka ekonomicznego, społecznego i politycznego. Emitentem mogą być kraje lub przedsiębiorstwa.
+
+CreditMetrics to model, który wyznacza ryzyko kredytowe. Bazuje na idei VaR (Value at Risk) czyli sprawdza jaka jest maksymalna spodziewana strata przy inwestycjach w papiery dłużne emitenta. Za horyzont czasowy przyjmuje się 1 rok, a za prawdpodobieństwo 99.9%. 
+
+### Model CreditMetrics
+
+Z wykorzystaniem modelu CreditMetrics zostanie wyznaczony 99,9% VaR i ES dla portfela składającego się z trzech poniżej opisanych obligacji skarbowych:
+
+- 3-letnia obligacja o ratingu A (cena wykupu 100 000 zł, subordinated),
+
+- 5-letnia obligacja o ratingu B (cena wykupu 50 000 zł, roczne kupony 5000 zł, senior secured),
+
+- 2-letnia obligacja o ratingu CCC (cena wykupu 50 000 zł, roczne kupony 10 000 zł, senior unsecured).
+
+Założono, że współczynniki korelacji między inwestycjami w portfelu wynoszą: r12 = 0.2, r13 = 0.15, r23 = 0.4.
+
+
+Pobrano macierz przejścia oraz zapisano stopy zwrotu i odzysku.
+
+```{r include=FALSE}
+library(readxl)
+library(MASS)
+```
+
+```{r}
+wartosci <- c(
+  1.00,  0.20,  0.15, 
+  0.20,  1.00,  0.40,  
+  0.15,  0.40,  1.00
+)
+
+macierz_korelacji <- matrix(wartosci, nrow = 3, ncol = 3, byrow = TRUE)
+```
+
+```{r}
+macierz_excel <- as.data.frame(read_excel("dane_cm.xlsx", range = "A1:I8"))
+rownames(macierz_excel) <- macierz_excel[, 1]    
+macierz_excel <- macierz_excel[, -1]    
+
+macierz_przejscia <- as.matrix(macierz_excel)
+```
+
+```{r}
+stopy_zwrotu_dane <- c(
+  3.60,  4.17,  4.73,  5.12,
+  3.65,  4.22,  4.78,  5.17,
+  3.72,  4.32,  4.93,  5.32,
+  4.10,  4.67,  5.25,  5.63,
+  5.55,  6.02,  6.78,  7.27,
+  6.05,  7.02,  8.03,  8.52,
+  15.05, 15.02, 14.03, 13.52
+)
+
+stopy_zwrotu <- matrix(stopy_zwrotu_dane, nrow = 7, byrow = TRUE)
+rownames(stopy_zwrotu) <- c("AAA", "AA", "A", "BBB", "BB", "B", "CCC")
+colnames(stopy_zwrotu) <- c("Year 1", "Year 2", "Year 3", "Year 4")
+```
+
+
+```{r}
+stopy_odzysku_dane <- c(
+  53.80, 26.86,
+  51.13, 25.45,
+  38.52, 23.81,
+  32.74, 20.18,
+  17.09, 10.90
+)
+
+stopa_odzysku <- matrix(stopy_odzysku_dane, nrow = 5, byrow = TRUE)
+rownames(stopa_odzysku) <- c("Senior Secured", "Senior Unsecured", 
+                             "Senior Subordinated", "Subordinated", 
+                             "Junior Subordinated")
+colnames(stopa_odzysku) <- c("Mean", "Standard Deviation")
+```
+
+### Symulacja 
+
+W badaniu wylosowano 10000 scenariuszy z rozkładu normalnego bazującego na macierzy korelacji. 
+
+```{r}
+set.seed(12) 
+liczba_scenariuszy <- 10000
+
+scenariusze_losowe <- mvrnorm(n = liczba_scenariuszy, mu = c(0, 0, 0), Sigma = macierz_korelacji)
+```
+
+Obliczono progi przejścia dla każdej obligacji oraz zaaktualizowano ranking każdej obligacji na przyszły rok.
+
+```{r}
+nazwy_ratingow <- rev(colnames(macierz_przejscia)) 
+
+progi_OBL1 <- qnorm(cumsum(rev(macierz_przejscia["A", ])))
+
+progi_OBL2 <- qnorm(cumsum(rev(macierz_przejscia["B", ])))
+
+progi_OBL3 <- qnorm(cumsum(rev(macierz_przejscia["CCC", ])))
+
+
+wyniki <- as.data.frame(scenariusze_losowe)
+colnames(wyniki) <- c("Z1", "Z2", "Z3")
+
+
+wyniki$OBL1 <- nazwy_ratingow[findInterval(wyniki$Z1, progi_OBL1) + 1]
+wyniki$OBL2 <- nazwy_ratingow[findInterval(wyniki$Z2, progi_OBL2) + 1]
+wyniki$OBL3 <- nazwy_ratingow[findInterval(wyniki$Z3, progi_OBL3) + 1]
+
+kable(head(wyniki), 
+      row.names = FALSE, 
+      digits = 2,
+      caption = "Wylosowane scenariusze i obliczony rating obligacji na przyszły rok",
+      format.args = list(big.mark = " "))
+
+```
+
+Obliczono zdyskontowane wartości dla każdej obligacji oraz zsumowano portfel.
+
+
+```{r}
+ceny_OBL1 <- 100000 / (1 + stopy_zwrotu[, "Year 2"]/100)^2
+ceny_OBL1["Def"] <- 100000 * (stopa_odzysku["Subordinated", "Mean"] / 100)
+```
+
+
+```{r}
+R <- stopy_zwrotu / 100
+ceny_rynkowe_OBL2 <- (5000 / (1 + R[,1])^1) + 
+                     (5000 / (1 + R[,2])^2) + 
+                     (5000 / (1 + R[,3])^3) + 
+                     (55000 / (1 + R[,4])^4)
+
+ceny_OBL2 <- ceny_rynkowe_OBL2 + 5000
+ceny_OBL2["Def"] <- 50000 * (stopa_odzysku["Senior Secured", "Mean"] / 100)
+```
+
+```{r}
+ceny_OBL3 <- (50000 + 10000) / (1 + stopy_zwrotu[, "Year 1"]/100) + 10000
+ceny_OBL3["Def"] <- 50000 * (stopa_odzysku["Senior Unsecured", "Mean"] / 100)
+```
+
+```{r echo=FALSE}
+ceny <- data.frame(
+  Rating = names(ceny_OBL1),
+  OBL1_A = ceny_OBL1,
+  OBL2_B = ceny_OBL2,
+  OBL3_CCC = ceny_OBL3
+)
+
+kable(ceny, 
+      row.names = FALSE, 
+      digits = 2,
+      caption = "Zestawienie wycen obligacji w zależności od ratingu po 1 roku",
+      format.args = list(big.mark = " "))
+```
+
+```{r}
+wyniki$W1 <- ceny_OBL1[wyniki$OBL1]
+wyniki$W2 <- ceny_OBL2[wyniki$OBL2]
+wyniki$W3 <- ceny_OBL3[wyniki$OBL3]
+
+wyniki$Portfel <- wyniki$W1 + wyniki$W2 + wyniki$W3
+
+kable(head(wyniki[,4:10]),
+      row.names = FALSE, 
+      digits = 2,
+      caption = "Zestawienie wycen dla poszczególnych portfeli",
+      format.args = list(big.mark = " "))
+```
+
+Znaleziono 99.9% VaR oraz ES. 
+
+
+```{r}
+
+portfel <- sort(wyniki$Portfel)
+
+straty <- mean(portfel) - portfel
+
+Var = quantile(straty, 0.999, type = 2)
+
+ES <- mean(straty[straty>Var])
+kable(t(data.frame(VaR = Var, ES = ES)))
+
+```
+
+### Model CreditMetrics bez korelacji
+
+Zbadano, w jaki sposób zmieniłyby się wyniki, jeśli przyjelibyśmy założenie, że inwestycje w portfelu są ze sobą nieskorelowane.
+W tym celu powtórzono badanie, używając macierz jednostkową zamiast macierzy korelacji podanej w poprzednim badaniu.
+
+```{r}
+macierz_brak_korelacji <- diag(3)
+```
+
+```{r echo=FALSE}
+scenariusze_losowe2 <- mvrnorm(n = liczba_scenariuszy, mu = c(0, 0, 0), Sigma = macierz_brak_korelacji)
+wyniki2 <- as.data.frame(scenariusze_losowe2)
+colnames(wyniki2) <- c("Z1", "Z2", "Z3")
+wyniki2$OBL1 <- nazwy_ratingow[findInterval(wyniki2$Z1, progi_OBL1) + 1]
+wyniki2$OBL2 <- nazwy_ratingow[findInterval(wyniki2$Z2, progi_OBL2) + 1]
+wyniki2$OBL3 <- nazwy_ratingow[findInterval(wyniki2$Z3, progi_OBL3) + 1]
+
+wyniki2$W1 <- ceny_OBL1[wyniki2$OBL1]
+wyniki2$W2 <- ceny_OBL2[wyniki2$OBL2]
+wyniki2$W3 <- ceny_OBL3[wyniki2$OBL3]
+
+wyniki2$Portfel2 <- wyniki2$W1 + wyniki2$W2 + wyniki2$W3
+
+kable(head(wyniki2[,4:10]), 
+      row.names = FALSE, 
+      digits = 2,
+      caption = "Zestawienie wycen dla poszczególnych portfeli - bez korelacji",
+      format.args = list(big.mark = " "))
+
+portfel2 <- sort(wyniki2$Portfel2)
+
+straty2 <- mean(portfel2) - portfel2
+
+Var2 = quantile(straty2, 0.999, type = 2)
+
+ES2 <- mean(straty2[straty2>Var2])
+
+kable(t(data.frame(VaR = Var2, ES = ES2)))
+```
+
+Wyniki zarówno dla Value at Risk i Expected Shortfall są niższe przy braku korelacji między elementami portfela. Łączy się to z pojęciem dywersyfikacji ryzyka. 
+
+W sytuacji, gdy obligacje są ze sobą dodatnio skorelowane, zdarzenia, takie jak zmiana ratingu czy bankructwa, wykazują tendencję do współwystępowania co sprawia, że straty w portfelu się kumulują. Przy braku korelacji zdarzenia te są od siebie niezależne, dzięki czemu pogorszenie się jednego emitenta nie wpływa na wartość pozostałych i redukuje straty, a co za tym idzie VaR w całym portfelu.
+
+
+### Sposoby wyznaczenia korelacji
+
+Na podstawie dokumentacji technicznej CreditMetrics zostaną opisane sposoby wyznaczania korelacji w modelu:
+
+- Metoda historyczna: Metoda ta analizuje historyczne szeregi czasowe ratingów dla par firm. Zlicza się jak często firmy z tego samego ratingu zmieniały rating razem. Na tej podstawie można stworzyć macierz wspólnych prawdopodobieństw. Wadą tej metody jest brak wystarczającej ilości danych
+
+- Metoda spreadów obligacji: Zakłada, że korelacja zmian spreadów kredytowych obligacji odzwierciedla korelację ich jakości. Bierze się historyczne ceny obligacji dwóch jednostek, wylicza ich rentowność, a następnie odejmuje się od nich rentowność bezpiecznych obligacji skarbowych. Uzyskujemy spready kredytowe i wyliczamy korelację między ich zmianami. 
+
+- Model wartości aktywów: Bazuje na modelu Mertona i zakłada, że każda firma ma taką wartość aktywów, że po przekroczeniu jakiegoś progu, jej rating się zmienia. Korelacja między dwiema jednostkami to korelacja stóp zwrotów z ich aktywów. Jednak wartość aktywów firm jest podawana raz na jakiś okres. Z tego powodu można wykorzystać korelację stóp zwrotu z akcji jako przybliżenie dla korelacji aktywów.
+
